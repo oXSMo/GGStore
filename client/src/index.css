@@ -1,1 +1,40 @@
 @import "tailwindcss";
+
+@theme {
+  /* Base Brand Colors from Image */
+  --color-primary: #00b7ff;
+  --color-secondary: #ff2e97;
+  --color-tertiary: #00f5ff;
+  --color-neutral: #06060f;
+
+  --shadow-neon: 
+    0 0 8px color-mix(in srgb, var(--tw-shadow-color, currentColor) 80%, transparent),
+    0 0 24px color-mix(in srgb, var(--tw-shadow-color, currentColor) 45%, transparent);
+}
+.neon-text {
+  --glow: rgba(0, 255, 255, 0.753);
+  text-shadow:
+    0 0 5px #fff,
+    0 0 10px #fff,
+    0 0 15px var(--glow),
+    0 0 20px var(--glow);
+}
+
+.text-glow {
+  color: var(--glow-color);
+  text-shadow:
+    0 0 2px rgba(255, 255, 255, 0.8),
+    0 0 10px var(--glow-color),
+    0 0 20px var(--glow-color),
+    0 0 40px var(--glow-color);
+}
+
+.neon-box {
+  --glow: #0ff;
+  box-shadow:
+    0 0 5px #fff,
+    0 0 10px #fff,
+    0 0 20px #fff,
+    0 0 40px #fff,
+    0 0 80px #fff;
+}

@@ -1,5 +1,18 @@
 # React + Vite
 
+## Product image uploads
+
+Product images are uploaded from the browser to ImgBB before the product is
+saved. Add your ImgBB API key to `client/.env.local`:
+
+```env
+VITE_IMGBB_API_KEY=your_imgbb_api_key
+```
+
+Vite embeds `VITE_` variables in the client bundle, so this key is visible to
+users. Use an ImgBB key intended for public client-side use and restrict it
+where possible.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

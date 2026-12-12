@@ -1,6 +1,48 @@
-import { useEffect, useState } from "react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import useProductStore from "../Store/prodectStore";
+
+const uploadImageToImgBB = async (file) => {
+  const apiKey = import.meta.env.VITE_IMGBB_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "ImgBB API key is missing. Set VITE_IMGBB_API_KEY in client/.env.local.",
+    );
+  }
+
+  const imageData = new FormData();
+  imageData.append("image", file);
+
+  const response = await fetch(
+    `https://api.imgbb.com/1/upload?key=${encodeURIComponent(apiKey)}`,
+    { method: "POST", body: imageData },
+  );
+  const result = await response.json();
+
+  if (!response.ok || !result.success || !result.data?.url) {
+    throw new Error(
+      result.error?.message || `ImgBB image upload failed (${response.status}).`,
+    );
+  }
+
+  return result.data.url;
+};
+
+const productCategories = [
+  "PC",
+  "Monitor",
+  "Processor",
+  "Motherboard",
+  "Graphics Card",
+  "Cooling",
+  "Power Supply",
+  "Storage",
+  "Accessories",
+  "Peripherals",
+  "Combo",
+  "Case",
+  "Console",
+];
 
 const emptyForm = {
   name: "",
@@ -8,7 +50,6 @@ const emptyForm = {
   priceBought: "",
   category: "",
   description: "",
-  image: "",
   tags: "",
 };
 
@@ -27,7 +68,12 @@ const Product = () => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  const [images, setImages] = useState([]);
+  const [uploadingImages, setUploadingImages] = useState(false);
+  const [imageUploadProgress, setImageUploadProgress] = useState("");
   const [formError, setFormError] = useState("");
+  const imageInputRef = useRef(null);
+  const isBusy = loading || uploadingImages;
 
   useEffect(() => {
     getProducts();
@@ -38,6 +84,14 @@ const Product = () => {
     setFormError("");
     setEditingProduct(product);
     setIsFormOpen(true);
+    setImages(
+      (Array.isArray(product?.image)
+        ? product.image
+        : product?.image
+          ? [product.image]
+          : []
+      ).map((url) => ({ url })),
+    );
     setForm(
       product
         ? {
@@ -46,53 +100,108 @@ const Product = () => {
             priceBought: product.priceBought ?? "",
             category: product.category || "",
             description: product.description || "",
-            image: product.image || "",
             tags: (product.tags || []).join(", "),
           }
         : emptyForm,
     );
   };
 
-  const closeForm = () => {
-    if (loading) return;
+  const closeForm = (force = false) => {
+    if (!force && isBusy) return;
+    images.forEach((image) => {
+      if (image.file) URL.revokeObjectURL(image.url);
+    });
     setIsFormOpen(false);
     setEditingProduct(null);
     setForm(emptyForm);
+    setImages([]);
     setFormError("");
+  };
+
+  const handleImageSelection = (event) => {
+    const selectedFiles = Array.from(event.target.files || []);
+    const validFiles = selectedFiles.filter((file) =>
+      file.type.startsWith("image/"),
+    );
+
+    if (validFiles.length !== selectedFiles.length) {
+      setFormError("Please select image files only.");
+    } else {
+      setFormError("");
+    }
+
+    const newImages = validFiles.map((file) => ({
+      file,
+      url: URL.createObjectURL(file),
+    }));
+    setImages((current) => [...current, ...newImages]);
+    event.target.value = "";
+  };
+
+  const removeImage = (index) => {
+    const image = images[index];
+    if (image?.file) URL.revokeObjectURL(image.url);
+    setImages((current) =>
+      current.filter((_, imageIndex) => imageIndex !== index),
+    );
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError("");
 
-    const productData = {
-      name: form.name.trim(),
-      price: form.price === "" ? undefined : Number(form.price),
-      ...(form.priceBought === ""
-        ? {}
-        : { priceBought: Number(form.priceBought) }),
-      category: form.category.trim(),
-      description: form.description.trim(),
-      image: form.image.trim(),
-      tags: form.tags
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    };
-
     try {
+      const filesToUpload = images.filter((image) => image.file);
+      const uploadedImages = [];
+      let uploadedCount = 0;
+      setUploadingImages(filesToUpload.length > 0);
+
+      for (const image of images) {
+        if (image.file) {
+          uploadedCount += 1;
+          setImageUploadProgress(`Uploading image ${uploadedCount} of ${filesToUpload.length}...`);
+          uploadedImages.push({ url: await uploadImageToImgBB(image.file) });
+        } else {
+          uploadedImages.push(image);
+        }
+      }
+
+      images.forEach((image) => {
+        if (image.file) URL.revokeObjectURL(image.url);
+      });
+      setImages(uploadedImages);
+      setUploadingImages(false);
+      setImageUploadProgress("");
+      const productData = {
+        name: form.name.trim(),
+        price: form.price === "" ? undefined : Number(form.price),
+        ...(form.priceBought === ""
+          ? {}
+          : { priceBought: Number(form.priceBought) }),
+        category: form.category.trim(),
+        description: form.description.trim(),
+        image: uploadedImages.map((image) => image.url),
+        tags: form.tags
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+      };
+
       if (editingProduct) {
         await updateProduct(editingProduct._id, productData);
       } else {
         await createProduct(productData);
       }
-      closeForm();
+      closeForm(true);
     } catch (saveError) {
       setFormError(
         saveError.response?.data?.message ||
           saveError.message ||
           "Could not save product.",
       );
+    } finally {
+      setUploadingImages(false);
+      setImageUploadProgress("");
     }
   };
 
@@ -198,15 +307,26 @@ const Product = () => {
                   <table className="w-full text-left text-sm">
                     <thead className="border-b text-gray-500">
                       <tr>
-                        <th scope="col" className="py-3 pr-4">Name</th>
-                        <th scope="col" className="py-3 pr-4">Category</th>
-                        <th scope="col" className="py-3 pr-4">Price</th>
-                        <th scope="col" className="py-3 text-right">Actions</th>
+                        <th scope="col" className="py-3 pr-4">
+                          Name
+                        </th>
+                        <th scope="col" className="py-3 pr-4">
+                          Category
+                        </th>
+                        <th scope="col" className="py-3 pr-4">
+                          Price
+                        </th>
+                        <th scope="col" className="py-3 text-right">
+                          Actions
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
                       {products.map((product) => (
-                        <tr key={product._id} className="border-b last:border-0">
+                        <tr
+                          key={product._id}
+                          className="border-b last:border-0"
+                        >
                           <td className="py-4 pr-4 font-medium text-gray-900">
                             {product.name}
                           </td>
@@ -251,13 +371,15 @@ const Product = () => {
           {activeTab === "categories" && (
             <div>
               <h3 className="mb-4 font-semibold">Categories</h3>
-              {[...new Set(products.map((product) => product.category).filter(Boolean))].map(
-                (category) => (
-                  <div key={category} className="border-b py-3 last:border-0">
-                    {category}
-                  </div>
+              {[
+                ...new Set(
+                  products.map((product) => product.category).filter(Boolean),
                 ),
-              )}
+              ].map((category) => (
+                <div key={category} className="border-b py-3 last:border-0">
+                  {category}
+                </div>
+              ))}
             </div>
           )}
 
@@ -265,16 +387,16 @@ const Product = () => {
             <div>
               <h3 className="mb-4 font-semibold">Tags</h3>
               <div className="flex flex-wrap gap-2">
-                {[...new Set(products.flatMap((product) => product.tags || []))].map(
-                  (tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full bg-gray-100 px-3 py-1 text-sm"
-                    >
-                      {tag}
-                    </span>
-                  ),
-                )}
+                {[
+                  ...new Set(products.flatMap((product) => product.tags || [])),
+                ].map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full bg-gray-100 px-3 py-1 text-sm"
+                  >
+                    {tag}
+                  </span>
+                ))}
               </div>
             </div>
           )}
@@ -295,14 +417,17 @@ const Product = () => {
             className="my-auto w-full max-w-xl rounded-xl bg-white p-6 shadow-xl"
           >
             <div className="mb-5 flex items-center justify-between gap-4">
-              <h2 id="product-form-title" className="text-xl font-bold text-gray-900">
+              <h2
+                id="product-form-title"
+                className="text-xl font-bold text-gray-900"
+              >
                 {editingProduct ? "Edit product" : "Create new product"}
               </h2>
               <button
                 type="button"
                 onClick={closeForm}
                 aria-label="Close form"
-                disabled={loading}
+                disabled={isBusy}
                 className="rounded-md p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
               >
                 <X size={20} aria-hidden="true" />
@@ -318,7 +443,10 @@ const Product = () => {
                   maxLength={120}
                   value={form.name}
                   onChange={(event) =>
-                    setForm((current) => ({ ...current, name: event.target.value }))
+                    setForm((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
                   }
                   className={inputClassName}
                 />
@@ -333,7 +461,10 @@ const Product = () => {
                     step="any"
                     value={form.price}
                     onChange={(event) =>
-                      setForm((current) => ({ ...current, price: event.target.value }))
+                      setForm((current) => ({
+                        ...current,
+                        price: event.target.value,
+                      }))
                     }
                     className={inputClassName}
                   />
@@ -359,33 +490,84 @@ const Product = () => {
                 <label className="block text-sm font-medium text-gray-700">
                   Category
                   <input
+                    list="product-categories"
                     value={form.category}
                     onChange={(event) =>
-                      setForm((current) => ({ ...current, category: event.target.value }))
+                      setForm((current) => ({
+                        ...current,
+                        category: event.target.value,
+                      }))
                     }
                     className={inputClassName}
                   />
+                  <datalist id="product-categories">
+                    {productCategories.map((category) => (
+                      <option key={category} value={category} />
+                    ))}
+                  </datalist>
                 </label>
               </div>
 
-              <label className="block text-sm font-medium text-gray-700">
-                Image URL
-                <input
-                  type="url"
-                  value={form.image}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, image: event.target.value }))
-                  }
-                  className={inputClassName}
-                />
-              </label>
+              <div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-gray-700">
+                    Product images
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    disabled={isBusy}
+                    className="inline-flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    <ImagePlus size={17} aria-hidden="true" />
+                    Upload images
+                  </button>
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleImageSelection}
+                    className="sr-only"
+                    tabIndex={-1}
+                  />
+                </div>
+                {images.length > 0 && (
+                  <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4">
+                    {images.map((image, index) => (
+                      <div
+                        key={`${image.url}-${index}`}
+                        className="relative aspect-square"
+                      >
+                        <img
+                          src={image.url}
+                          alt={`Product image ${index + 1}`}
+                          className="h-full w-full rounded-lg border border-gray-200 object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeImage(index)}
+                          disabled={isBusy}
+                          aria-label={`Remove image ${index + 1}`}
+                          className="absolute right-1 top-1 rounded-full bg-white p-1 text-gray-700 shadow hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                        >
+                          <X size={15} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <label className="block text-sm font-medium text-gray-700">
                 Tags
                 <input
                   value={form.tags}
                   onChange={(event) =>
-                    setForm((current) => ({ ...current, tags: event.target.value }))
+                    setForm((current) => ({
+                      ...current,
+                      tags: event.target.value,
+                    }))
                   }
                   placeholder="Gaming, GPU, NVIDIA"
                   className={inputClassName}
@@ -415,23 +597,30 @@ const Product = () => {
                   Could not save product: {formError}
                 </p>
               )}
+              {imageUploadProgress && (
+                <p role="status" className="text-sm text-gray-600">
+                  {imageUploadProgress}
+                </p>
+              )}
 
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
                   onClick={closeForm}
-                  disabled={loading}
+                  disabled={isBusy}
                   className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={isBusy}
                   className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"
                 >
-                  {loading
-                    ? "Saving..."
+                  {uploadingImages
+                    ? imageUploadProgress || "Uploading images..."
+                    : loading
+                      ? "Saving..."
                     : editingProduct
                       ? "Save changes"
                       : "Create product"}
